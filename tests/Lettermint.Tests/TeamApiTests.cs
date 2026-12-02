@@ -26,6 +26,18 @@ public class TeamApiTests
 
     private static string Id(string name) => Ids[name];
 
+    /// <summary>
+    /// Operations in the generated table that have no SDK method yet: the inbound rule operations of a route, added by
+    /// the next PR in this stack, which also removes this list. Every other operation is checked strictly.
+    /// </summary>
+    private static readonly string[] Pending =
+    [
+        "DELETE /routes/{routeId}/inbound-rules/{ruleId}",
+        "GET /routes/{routeId}/inbound-rules",
+        "PATCH /routes/{routeId}/inbound-rules/{ruleId}",
+        "POST /routes/{routeId}/inbound-rules",
+    ];
+
     /// <summary>Every operation of the API, called through its public SDK method.</summary>
     private static readonly Dictionary<string, Func<LettermintClient, Task>> Calls = new()
     {
@@ -117,13 +129,14 @@ public class TeamApiTests
         ["PUT /webhooks/{webhookId}"] = l => l.Webhooks.UpdateAsync(Id("webhookId"), new UpdateWebhookData { BasicAuth = null }),
     };
 
-    public static TheoryData<string> OperationKeys => new(Operations.All.Keys.Order());
+    public static TheoryData<string> OperationKeys => new(Operations.All.Keys.Except(Pending).Order());
 
     [Fact]
     public void HasAnSdkMethodForEveryOperationInTheGeneratedTable()
     {
-        Assert.Equal(Operations.All.Keys.Order(), Calls.Keys.Order());
-        Assert.Equal(86, Operations.All.Count);
+        Assert.Equal(Operations.All.Keys.Except(Pending).Order(), Calls.Keys.Order());
+        Assert.All(Pending, key => Assert.Contains(key, Operations.All.Keys));
+        Assert.Equal(90, Operations.All.Count);
     }
 
     private static HttpResponseMessage ResponseFor(OperationDefinition operation) => operation.ResponseKind switch
@@ -1279,6 +1292,120 @@ public class TeamApiTests
         var result = await client.Routes.RetrieveAsync("route_1");
         Assert.Equal(domain, result.InboundRouteDomain);
         Assert.Equal(RouteType.Inbound, result.RouteType);
+    }
+
+    [Fact]
+    public async Task SendsTheMalwareQuarantineAndUnmatchedActionOfAnInboundRoute()
+    {
+        var (client, handler) = Fake.Client((_, _) => Fake.Json(200, new { data = new { id = "route_1" }, message = "Route saved." }));
+        await client.Routes.CreateAsync("project/1", new StoreRouteData
+        {
+            Name = "Inbound",
+            RouteType = RouteType.Inbound,
+            InboundQuarantineMalware = false,
+            InboundUnmatchedAction = InboundUnmatchedAction.Reject,
+        });
+        var create = handler.Requests[0];
+        Assert.Equal("POST", create.Method);
+        Assert.Equal("https://api.lettermint.co/v1/projects/project%2F1/routes", create.Url.AbsoluteUri);
+        Assert.Equal("Bearer " + Fake.TeamToken, create.Header("Authorization"));
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""{"name":"Inbound","route_type":"inbound","inbound_quarantine_malware":false,"inbound_unmatched_action":"reject"}"""), create.Json), create.Body);
+
+        await client.Routes.CreateAsync("project_1", new StoreRouteData
+        {
+            Name = "Inbound",
+            RouteType = RouteType.Inbound,
+            InboundSettings = new UpdateRouteInboundSettingsData { InboundQuarantineMalware = true, InboundUnmatchedAction = InboundUnmatchedAction.Quarantine },
+        });
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""{"name":"Inbound","route_type":"inbound","inbound_settings":{"inbound_quarantine_malware":true,"inbound_unmatched_action":"quarantine"}}"""), handler.Requests[1].Json), handler.Requests[1].Body);
+
+        await client.Routes.UpdateAsync("route_1", new UpdateRouteData { InboundQuarantineMalware = true, InboundUnmatchedAction = InboundUnmatchedAction.SpamFilter });
+        var update = handler.Requests[2];
+        Assert.Equal("PUT", update.Method);
+        Assert.Equal("https://api.lettermint.co/v1/routes/route_1", update.Url.AbsoluteUri);
+        Assert.Equal("Bearer " + Fake.TeamToken, update.Header("Authorization"));
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""{"inbound_quarantine_malware":true,"inbound_unmatched_action":"spam_filter"}"""), update.Json), update.Body);
+
+        await client.Routes.UpdateAsync("route_1", new UpdateRouteData
+        {
+            InboundSettings = new UpdateRouteInboundSettingsData { InboundQuarantineMalware = false, InboundUnmatchedAction = InboundUnmatchedAction.Reject },
+        });
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""{"inbound_settings":{"inbound_quarantine_malware":false,"inbound_unmatched_action":"reject"}}"""), handler.Requests[3].Json), handler.Requests[3].Body);
+
+        await client.Routes.UpdateAsync("route_1", new UpdateRouteData { InboundUnmatchedAction = null });
+        Assert.Equal("""{"inbound_unmatched_action":null}""", handler.Requests[4].Body);
+        await client.Routes.UpdateAsync("route_1", new UpdateRouteData { Name = "Renamed" });
+        Assert.Equal("""{"name":"Renamed"}""", handler.Requests[5].Body);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ReadsTheMalwareQuarantineAndUnmatchedActionOfARoute(bool present)
+    {
+        var route = new JsonObject { ["id"] = "route_1", ["route_type"] = "inbound" };
+        if (present)
+        {
+            route["inbound_quarantine_malware"] = false;
+            route["inbound_unmatched_action"] = "quarantine";
+        }
+        var (client, _) = Fake.Client((_, _) => Fake.Text(200, route.ToJsonString(), "application/json"));
+        RouteData result = await client.Routes.RetrieveAsync("route_1");
+        Assert.Equal(present ? false : (bool?)null, result.InboundQuarantineMalware);
+        Assert.Equal(present ? InboundUnmatchedAction.Quarantine : (InboundUnmatchedAction?)null, result.InboundUnmatchedAction);
+    }
+
+    [Fact]
+    public async Task ReadsTheMalwareFoundInAnInboundMessage()
+    {
+        var message = new JsonObject
+        {
+            ["id"] = "message_1",
+            ["malware"] = new JsonObject
+            {
+                ["signatures"] = new JsonArray("Win.Trojan.Agent-1", "Eicar-Signature"),
+                ["detections"] = new JsonArray(
+                    new JsonObject { ["signature"] = "Win.Trojan.Agent-1", ["kind"] = "trojan", ["platform"] = "Win", ["family"] = "Agent" },
+                    new JsonObject { ["signature"] = "Eicar-Signature", ["kind"] = "test", ["platform"] = null, ["family"] = null }),
+            },
+        };
+        var (client, _) = Fake.Client((_, _) => Fake.Text(200, message.ToJsonString(), "application/json"));
+        MessageData result = await client.Messages.RetrieveAsync("message_1");
+        Assert.Equal(["Win.Trojan.Agent-1", "Eicar-Signature"], result.Malware!.Signatures);
+        Assert.Equal(2, result.Malware.Detections.Count);
+        Assert.Equal(InboundMalwareKind.Trojan, result.Malware.Detections[0].Kind);
+        Assert.Equal("Win", result.Malware.Detections[0].Platform);
+        Assert.Equal("Agent", result.Malware.Detections[0].Family);
+        Assert.Equal(InboundMalwareKind.Test, result.Malware.Detections[1].Kind);
+        Assert.Null(result.Malware.Detections[1].Platform);
+        Assert.Null(result.Malware.Detections[1].Family);
+
+        var (clean, _) = Fake.Client((_, _) => Fake.Text(200, """{"id":"message_2"}""", "application/json"));
+        Assert.Null((await clean.Messages.RetrieveAsync("message_2")).Malware);
+    }
+
+    [Fact]
+    public async Task ReadsTheMalwareDetectedEventOfAMessage()
+    {
+        var (client, _) = Fake.Client((_, _) => Fake.Json(200, new { data = new[] { new { message_id = "message_1", @event = "inbound_malware_detected", timestamp = "2026-12-01T09:00:00Z" } }, next_cursor = (string?)null }));
+        var events = await client.Messages.EventsAsync("message_1");
+        Assert.Equal(MessageEventType.InboundMalwareDetected, Assert.Single(events.Data).Event);
+        Assert.True(events.Data[0].Event.IsKnown);
+    }
+
+    [Theory]
+    [InlineData("0.002", 0.002)]
+    [InlineData("null", null)]
+    [InlineData(null, null)]
+    public async Task ReadsTheComplaintRateOfTheStats(string? json, double? expected)
+    {
+        var rate = json is null ? string.Empty : $",\"complaint_rate\":{json}";
+        var body = $$"""{"from":"2026-11-01","to":"2026-11-30","totals":{"sent":1000,"delivered":990,"hard_bounced":3,"spam_complaints":2{{rate}},"opened":null,"clicked":null,"inbound":{"received":0},"transactional":null,"broadcast":null},"daily":[]}""";
+        var (client, handler) = Fake.Client((_, _) => Fake.Text(200, body, "application/json"));
+        StatsData stats = await client.Stats.RetrieveAsync(new GetStatsQuery { From = "2026-11-01", To = "2026-11-30" });
+        Assert.Equal(expected, stats.Totals.ComplaintRate);
+        Assert.Equal(2, stats.Totals.SpamComplaints);
+        Assert.Equal("GET", handler.Requests[0].Method);
     }
 
     [Fact]
