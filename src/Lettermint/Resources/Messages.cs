@@ -23,7 +23,7 @@ public sealed class Messages : ApiResource
     public IAsyncEnumerable<MessageListData> IterateAsync(ListMessagesQuery? query = null, RequestOptions? options = null, CancellationToken cancellationToken = default)
         => Transport.PaginateAsync<ListMessagesQuery, ListMessagesResponse, MessageListData>(Operations.ListMessages, "Messages.IterateAsync", [], query, options, cancellationToken);
 
-    /// <summary>Retrieves a message.</summary>
+    /// <summary>Retrieves a message. <c>Malware</c> lists the malware found in an inbound message.</summary>
     public Task<MessageData> RetrieveAsync(string messageId, RequestOptions? options = null, CancellationToken cancellationToken = default)
         => Transport.CallAsync(Operations.GetMessage, "Messages.RetrieveAsync", [messageId], default, default, options, cancellationToken);
 

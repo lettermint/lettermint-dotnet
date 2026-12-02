@@ -309,6 +309,25 @@ if (domain.DkimTransition?.State == DkimTransitionPhase.ReadyToActivate)
 await lettermint.Domains.RotateDkimKeyAsync("other-domain-id");
 ```
 
+`Routes.CreateAsync` and `UpdateAsync` take the inbound settings of an inbound route, at the top level or in `InboundSettings`. `InboundQuarantineMalware` (on by default) holds messages that contain malware in quarantine; when it is off, they are processed like other messages, and the `message.inbound` webhook still names the malware. `InboundUnmatchedAction` decides what happens to messages that no inbound rule matches: `SpamFilter` (the default) lets the spam threshold decide, `Quarantine` holds them in quarantine, and `Reject` refuses them during the SMTP transaction with a 550 reply. `Malware` on a message lists the malware found in it, and the `Stats` totals include `ComplaintRate`, the spam complaints per delivered email as a fraction:
+
+```csharp
+await lettermint.Routes.UpdateAsync("route-id", new UpdateRouteData
+{
+    InboundQuarantineMalware = true,
+    InboundUnmatchedAction = InboundUnmatchedAction.Quarantine,
+});
+
+var message = await lettermint.Messages.RetrieveAsync("message-id");
+if (message.Malware is { } malware)
+{
+    Console.WriteLine(string.Join(", ", malware.Signatures));
+}
+
+var stats = await lettermint.Stats.RetrieveAsync(new GetStatsQuery { From = "2026-11-01", To = "2026-11-30" });
+Console.WriteLine(stats.Totals.ComplaintRate); // 0.002 is 0.2%; null when there is no rate
+```
+
 `Webhooks.Deliveries.RetryAsync(webhookId, deliveryId)` sends a delivery's original payload to the webhook again now. The retry counts as a delivery attempt; if it fails with a retryable error, automatic retries continue.
 
 `Projects.ApiTokens.CreateAsync(projectId, …)` creates a project API token. The token is only returned once: use it to send through the API, or as the SMTP password when SMTP is enabled for the project (`Smtp` then holds the host, ports and username). `ListAsync` and `IterateAsync` return the tokens without their values, and `DeleteAsync` makes a token stop working immediately:

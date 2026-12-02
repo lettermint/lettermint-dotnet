@@ -11,7 +11,10 @@ public sealed class Stats : ApiResource
     {
     }
 
-    /// <summary>Daily statistics between <c>From</c> and <c>To</c> (Y-m-d, at most 90 days).</summary>
+    /// <summary>
+    /// Daily statistics between <c>From</c> and <c>To</c> (Y-m-d, at most 90 days). <c>Totals.ComplaintRate</c> is the
+    /// spam complaints per delivered email as a fraction (0.002 is 0.2%), or null when there is no rate.
+    /// </summary>
     public Task<StatsData> RetrieveAsync(GetStatsQuery query, RequestOptions? options = null, CancellationToken cancellationToken = default)
         => Transport.CallAsync(Operations.GetStats, "Stats.RetrieveAsync", [], query, default, options, cancellationToken);
 }
