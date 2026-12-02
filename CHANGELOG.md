@@ -1,5 +1,21 @@
 # Changelog
 
+## v2.4.0 - 2026-12-02
+
+### What's Changed
+
+* Bump Microsoft.NET.Test.Sdk from 18.11.0 to 18.12.0 by @dependabot[bot] in https://github.com/lettermint/lettermint-dotnet/pull/33
+* chore(deps): bump actions/create-github-app-token from 3.3.0 to 3.4.0 by @dependabot[bot] in https://github.com/lettermint/lettermint-dotnet/pull/35
+* chore(deps): bump stefanzweifel/changelog-updater-action from 1.12.0 to 1.13.3 by @dependabot[bot] in https://github.com/lettermint/lettermint-dotnet/pull/34
+* ci: add a ci job that sums up the pull request checks by @bjarn in https://github.com/lettermint/lettermint-dotnet/pull/36
+* feat: update team API tokens by @bjarn in https://github.com/lettermint/lettermint-dotnet/pull/37
+* feat: upgrade and rotate the DKIM key of a domain by @bjarn in https://github.com/lettermint/lettermint-dotnet/pull/38
+* feat: manage the custom tracking domain of a project by @bjarn in https://github.com/lettermint/lettermint-dotnet/pull/39
+* feat: support inbound malware quarantine, unmatched action and complaint rate by @bjarn in https://github.com/lettermint/lettermint-dotnet/pull/41
+* feat: manage the inbound rules of a route by @bjarn in https://github.com/lettermint/lettermint-dotnet/pull/42
+
+**Full Changelog**: https://github.com/lettermint/lettermint-dotnet/compare/v2.3.0...v2.4.0
+
 ## v2.3.0 - 2026-10-30
 
 ### What's Changed
