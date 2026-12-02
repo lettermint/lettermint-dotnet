@@ -281,6 +281,7 @@ var html = await lettermint.Messages.HtmlAsync("message-id");
 | `Projects.ReportForwarding` | `RetrieveAsync`, `UpdateAsync`, `DeleteAsync`, `VerifyAsync`, `ResendCodeAsync` |
 | `Projects.TrackingDomain` | `RetrieveAsync`, `UpdateAsync`, `DeleteAsync`, `VerifyAsync` |
 | `Routes` | `ListAsync(projectId)`, `IterateAsync(projectId)`, `CreateAsync(projectId, …)`, `RetrieveAsync`, `UpdateAsync`, `DeleteAsync`, `VerifyInboundDomainAsync` |
+| `Routes.InboundRules` | `ListAsync(routeId)`, `CreateAsync(routeId, …)`, `UpdateAsync(routeId, ruleId, …)`, `DeleteAsync(routeId, ruleId)` |
 | `Stats` | `RetrieveAsync` |
 | `Suppressions` | `ListAsync`, `IterateAsync`, `CreateAsync`, `DeleteAsync` |
 | `Team` | `RetrieveAsync`, `UpdateAsync`, `UsageAsync`, `RolesAsync`, `RetrieveRoleAsync`, `CreateRoleAsync`, `UpdateRoleAsync`, `DeleteRoleAsync`, `DuplicateRoleAsync` |
@@ -326,6 +327,26 @@ if (message.Malware is { } malware)
 
 var stats = await lettermint.Stats.RetrieveAsync(new GetStatsQuery { From = "2026-11-01", To = "2026-11-30" });
 Console.WriteLine(stats.Totals.ComplaintRate); // 0.002 is 0.2%; null when there is no rate
+```
+
+`Routes.InboundRules` manages the inbound rules of an inbound route. A rule allows, quarantines or rejects the email of its senders: email addresses, or domains that also cover their subdomains. Rules are checked in order, and the first rule that matches the From address of a message decides it. `Allow` skips the spam threshold, but only for senders that pass DMARC, or aligned DKIM or SPF. `Quarantine` holds the message in quarantine. `Reject` refuses it during the SMTP transaction with a 550 reply; it is not stored or billed. Messages that no rule matches follow the route's `InboundUnmatchedAction`. A route has up to 50 rules, so `ListAsync` is not paginated. `UpdateAsync` sends a PATCH with only the fields you set; `Senders` replaces the rule's senders. A sender that is already in a rule with the same action throws `ValidationException` (422):
+
+```csharp
+var rule = await lettermint.Routes.InboundRules.CreateAsync("route-id", new CreateInboundRuleRequest
+{
+    Action = InboundRuleAction.Allow,
+    Senders = ["partner.example", "ceo@client.example"],
+    Position = 1, // checked first; leave it out to add the rule below the others
+});
+
+await lettermint.Routes.InboundRules.UpdateAsync("route-id", rule.Data.Id, new UpdateInboundRuleRequest { Action = InboundRuleAction.Quarantine });
+
+foreach (var existing in (await lettermint.Routes.InboundRules.ListAsync("route-id")).Data)
+{
+    Console.WriteLine($"{existing.Position} {existing.Action} {string.Join(", ", existing.Senders.Select(sender => sender.Value))}");
+}
+
+await lettermint.Routes.InboundRules.DeleteAsync("route-id", rule.Data.Id);
 ```
 
 `Webhooks.Deliveries.RetryAsync(webhookId, deliveryId)` sends a delivery's original payload to the webhook again now. The retry counts as a delivery attempt; if it fails with a retryable error, automatic retries continue.

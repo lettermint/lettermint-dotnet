@@ -15,6 +15,7 @@ public class TeamApiTests
         ["messageId"] = "message?1",
         ["projectId"] = "project#1",
         ["routeId"] = "route_1",
+        ["ruleId"] = "rule/1",
         ["suppressionId"] = "suppression_1",
         ["userId"] = "user/id",
         ["webhookId"] = "webhook_1",
@@ -26,18 +27,6 @@ public class TeamApiTests
 
     private static string Id(string name) => Ids[name];
 
-    /// <summary>
-    /// Operations in the generated table that have no SDK method yet: the inbound rule operations of a route, added by
-    /// the next PR in this stack, which also removes this list. Every other operation is checked strictly.
-    /// </summary>
-    private static readonly string[] Pending =
-    [
-        "DELETE /routes/{routeId}/inbound-rules/{ruleId}",
-        "GET /routes/{routeId}/inbound-rules",
-        "PATCH /routes/{routeId}/inbound-rules/{ruleId}",
-        "POST /routes/{routeId}/inbound-rules",
-    ];
-
     /// <summary>Every operation of the API, called through its public SDK method.</summary>
     private static readonly Dictionary<string, Func<LettermintClient, Task>> Calls = new()
     {
@@ -48,6 +37,7 @@ public class TeamApiTests
         ["DELETE /projects/{projectId}/report-forwarding"] = l => l.Projects.ReportForwarding.DeleteAsync(Id("projectId")),
         ["DELETE /projects/{projectId}/tracking-domain"] = l => l.Projects.TrackingDomain.DeleteAsync(Id("projectId")),
         ["DELETE /routes/{routeId}"] = l => l.Routes.DeleteAsync(Id("routeId")),
+        ["DELETE /routes/{routeId}/inbound-rules/{ruleId}"] = l => l.Routes.InboundRules.DeleteAsync(Id("routeId"), Id("ruleId")),
         ["DELETE /team/api-tokens/{tokenId}"] = l => l.Team.ApiTokens.DeleteAsync(Id("tokenId")),
         ["DELETE /team/invites/{inviteId}"] = l => l.Team.Invites.RevokeAsync(Id("inviteId")),
         ["DELETE /team/roles/{roleId}"] = l => l.Team.DeleteRoleAsync(Id("roleId")),
@@ -71,6 +61,7 @@ public class TeamApiTests
         ["GET /projects/{projectId}/routes"] = l => l.Routes.ListAsync(Id("projectId")),
         ["GET /projects/{projectId}/tracking-domain"] = l => l.Projects.TrackingDomain.RetrieveAsync(Id("projectId")),
         ["GET /routes/{routeId}"] = l => l.Routes.RetrieveAsync(Id("routeId")),
+        ["GET /routes/{routeId}/inbound-rules"] = l => l.Routes.InboundRules.ListAsync(Id("routeId")),
         ["GET /stats"] = l => l.Stats.RetrieveAsync(new GetStatsQuery { From = "2026-01-01", To = "2026-01-31" }),
         ["GET /suppressions"] = l => l.Suppressions.ListAsync(),
         ["GET /team"] = l => l.Team.RetrieveAsync(),
@@ -87,6 +78,7 @@ public class TeamApiTests
         ["GET /webhooks/{webhookId}/deliveries"] = l => l.Webhooks.Deliveries.ListAsync(Id("webhookId")),
         ["GET /webhooks/{webhookId}/deliveries/{deliveryId}"] = l => l.Webhooks.Deliveries.RetrieveAsync(Id("webhookId"), Id("deliveryId")),
         ["PATCH /messages/{messageId}"] = l => l.Messages.RescheduleAsync(Id("messageId"), new RescheduleMessageRequest { ScheduledAt = "2026-10-01T09:00:00Z" }),
+        ["PATCH /routes/{routeId}/inbound-rules/{ruleId}"] = l => l.Routes.InboundRules.UpdateAsync(Id("routeId"), Id("ruleId"), new UpdateInboundRuleRequest { Action = InboundRuleAction.Quarantine }),
         ["POST /analytics"] = l => l.AnalyticsAsync(new AnalyticsQuery { Metrics = [AnalyticsMetric.Accepted] }),
         ["POST /domains"] = l => l.Domains.CreateAsync(new StoreDomainData { Domain = "example.test" }),
         ["POST /domains/{domainId}/dkim/rotate"] = l => l.Domains.RotateDkimKeyAsync(Id("domainId")),
@@ -104,6 +96,7 @@ public class TeamApiTests
         ["POST /projects/{projectId}/rotate-token"] = l => l.Projects.RotateTokenAsync(Id("projectId")),
         ["POST /projects/{projectId}/routes"] = l => l.Routes.CreateAsync(Id("projectId"), new StoreRouteData { Name = "Inbound", RouteType = RouteType.Inbound }),
         ["POST /projects/{projectId}/tracking-domain/verify"] = l => l.Projects.TrackingDomain.VerifyAsync(Id("projectId")),
+        ["POST /routes/{routeId}/inbound-rules"] = l => l.Routes.InboundRules.CreateAsync(Id("routeId"), new CreateInboundRuleRequest { Action = InboundRuleAction.Allow, Senders = ["partner.example.test"] }),
         ["POST /routes/{routeId}/verify-inbound-domain"] = l => l.Routes.VerifyInboundDomainAsync(Id("routeId")),
         ["POST /send"] = l => l.Emails.SendAsync(Fake.Message()),
         ["POST /send/batch"] = l => l.Emails.SendBatchAsync([Fake.Message()]),
@@ -129,13 +122,12 @@ public class TeamApiTests
         ["PUT /webhooks/{webhookId}"] = l => l.Webhooks.UpdateAsync(Id("webhookId"), new UpdateWebhookData { BasicAuth = null }),
     };
 
-    public static TheoryData<string> OperationKeys => new(Operations.All.Keys.Except(Pending).Order());
+    public static TheoryData<string> OperationKeys => new(Operations.All.Keys.Order());
 
     [Fact]
     public void HasAnSdkMethodForEveryOperationInTheGeneratedTable()
     {
-        Assert.Equal(Operations.All.Keys.Except(Pending).Order(), Calls.Keys.Order());
-        Assert.All(Pending, key => Assert.Contains(key, Operations.All.Keys));
+        Assert.Equal(Operations.All.Keys.Order(), Calls.Keys.Order());
         Assert.Equal(90, Operations.All.Count);
     }
 
@@ -200,6 +192,7 @@ public class TeamApiTests
             [typeof(ReportForwarding)] = ["DeleteAsync", "ResendCodeAsync", "RetrieveAsync", "UpdateAsync", "VerifyAsync"],
             [typeof(TrackingDomain)] = ["DeleteAsync", "RetrieveAsync", "UpdateAsync", "VerifyAsync"],
             [typeof(Routes)] = ["CreateAsync", "DeleteAsync", "IterateAsync", "ListAsync", "RetrieveAsync", "UpdateAsync", "VerifyInboundDomainAsync"],
+            [typeof(RouteInboundRules)] = ["CreateAsync", "DeleteAsync", "ListAsync", "UpdateAsync"],
             [typeof(Stats)] = ["RetrieveAsync"],
             [typeof(Suppressions)] = ["CreateAsync", "DeleteAsync", "IterateAsync", "ListAsync"],
             [typeof(Team)] = ["CreateRoleAsync", "DeleteRoleAsync", "DuplicateRoleAsync", "RetrieveAsync", "RetrieveRoleAsync", "RolesAsync", "UpdateAsync", "UpdateRoleAsync", "UsageAsync"],
@@ -221,6 +214,7 @@ public class TeamApiTests
         Assert.Equal(typeof(ReportForwarding), typeof(Projects).GetProperty("ReportForwarding")!.PropertyType);
         Assert.Equal(typeof(ProjectApiTokens), typeof(Projects).GetProperty("ApiTokens")!.PropertyType);
         Assert.Equal(typeof(TrackingDomain), typeof(Projects).GetProperty("TrackingDomain")!.PropertyType);
+        Assert.Equal(typeof(RouteInboundRules), typeof(Routes).GetProperty("InboundRules")!.PropertyType);
         Assert.Equal(typeof(TeamMembers), typeof(Team).GetProperty("Members")!.PropertyType);
         Assert.Equal(typeof(TeamInvites), typeof(Team).GetProperty("Invites")!.PropertyType);
         Assert.Equal(typeof(TeamApiTokens), typeof(Team).GetProperty("ApiTokens")!.PropertyType);
@@ -1355,6 +1349,136 @@ public class TeamApiTests
         Assert.Equal(present ? InboundUnmatchedAction.Quarantine : (InboundUnmatchedAction?)null, result.InboundUnmatchedAction);
     }
 
+    private static JsonObject InboundRuleJson(string action, long position, string? lastMatchedAt = null) => new()
+    {
+        ["id"] = "rule_1",
+        ["position"] = position,
+        ["action"] = action,
+        ["senders"] = new JsonArray(
+            new JsonObject { ["type"] = "domain", ["value"] = "partner.example.test" },
+            new JsonObject { ["type"] = "email", ["value"] = "ceo@client.example.test" }),
+        ["last_matched_at"] = lastMatchedAt,
+        ["created_at"] = "2026-12-01T09:00:00Z",
+    };
+
+    [Fact]
+    public async Task ListsTheInboundRulesOfARoute()
+    {
+        var (client, handler) = Fake.Client((_, _) => Fake.Json(200, new JsonObject { ["data"] = new JsonArray(InboundRuleJson("allow", 1, "2026-12-01T10:00:00Z"), InboundRuleJson("reject", 2)) }));
+        InboundRuleListResponse rules = await client.Routes.InboundRules.ListAsync("route/1");
+        Assert.Equal(2, rules.Data.Count);
+        var first = rules.Data[0];
+        Assert.Equal("rule_1", first.Id);
+        Assert.Equal(1, first.Position);
+        Assert.Equal(InboundRuleAction.Allow, first.Action);
+        Assert.Equal(InboundSenderType.Domain, first.Senders[0].Type);
+        Assert.Equal("partner.example.test", first.Senders[0].Value);
+        Assert.Equal(InboundSenderType.Email, first.Senders[1].Type);
+        Assert.Equal("ceo@client.example.test", first.Senders[1].Value);
+        Assert.Equal("2026-12-01T10:00:00Z", first.LastMatchedAt);
+        Assert.Equal("2026-12-01T09:00:00Z", first.CreatedAt);
+        Assert.Equal(InboundRuleAction.Reject, rules.Data[1].Action);
+        Assert.Null(rules.Data[1].LastMatchedAt);
+        var list = Assert.Single(handler.Requests);
+        Assert.Equal("GET", list.Method);
+        Assert.Equal("https://api.lettermint.co/v1/routes/route%2F1/inbound-rules", list.Url.AbsoluteUri);
+        Assert.Equal("Bearer " + Fake.TeamToken, list.Header("Authorization"));
+        Assert.Null(list.Header("x-lettermint-token"));
+        Assert.Null(list.Body);
+    }
+
+    [Fact]
+    public async Task CreatesAnInboundRule()
+    {
+        var (client, handler) = Fake.Client((_, _) => Fake.Json(201, new JsonObject { ["data"] = InboundRuleJson("quarantine", 1), ["message"] = "Inbound rule created." }));
+        InboundRuleMutationResponse created = await client.Routes.InboundRules.CreateAsync("route/1", new CreateInboundRuleRequest
+        {
+            Action = InboundRuleAction.Quarantine,
+            Senders = ["partner.example.test", "ceo@client.example.test"],
+            Position = 1,
+        });
+        Assert.Equal("Inbound rule created.", created.Message);
+        Assert.Equal("rule_1", created.Data.Id);
+        Assert.Equal(InboundRuleAction.Quarantine, created.Data.Action);
+        Assert.Equal(1, created.Data.Position);
+        var create = handler.Requests[0];
+        Assert.Equal("POST", create.Method);
+        Assert.Equal("https://api.lettermint.co/v1/routes/route%2F1/inbound-rules", create.Url.AbsoluteUri);
+        Assert.Equal("Bearer " + Fake.TeamToken, create.Header("Authorization"));
+        Assert.Null(create.Header("x-lettermint-token"));
+        Assert.Equal("application/json", create.Header("Content-Type"));
+        Assert.Null(create.Header("Idempotency-Key"));
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""{"action":"quarantine","senders":["partner.example.test","ceo@client.example.test"],"position":1}"""), create.Json), create.Body);
+
+        await client.Routes.InboundRules.CreateAsync("route_1", new CreateInboundRuleRequest { Action = InboundRuleAction.Reject, Senders = ["spam.example.test"] });
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""{"action":"reject","senders":["spam.example.test"]}"""), handler.Requests[1].Json), handler.Requests[1].Body);
+    }
+
+    [Fact]
+    public async Task UpdatesAnInboundRuleWithPatch()
+    {
+        var (client, handler) = Fake.Client((_, _) => Fake.Json(200, new JsonObject { ["data"] = InboundRuleJson("allow", 2), ["message"] = "Inbound rule updated." }));
+        InboundRuleMutationResponse updated = await client.Routes.InboundRules.UpdateAsync("route/1", "rule/1", new UpdateInboundRuleRequest
+        {
+            Action = InboundRuleAction.Allow,
+            Senders = ["partner.example.test"],
+            Position = 2,
+        });
+        Assert.Equal("Inbound rule updated.", updated.Message);
+        Assert.Equal(InboundRuleAction.Allow, updated.Data.Action);
+        Assert.Equal(2, updated.Data.Position);
+        var update = handler.Requests[0];
+        Assert.Equal("PATCH", update.Method);
+        Assert.Equal("https://api.lettermint.co/v1/routes/route%2F1/inbound-rules/rule%2F1", update.Url.AbsoluteUri);
+        Assert.Equal("Bearer " + Fake.TeamToken, update.Header("Authorization"));
+        Assert.Null(update.Header("x-lettermint-token"));
+        Assert.Equal("application/json", update.Header("Content-Type"));
+        Assert.Null(update.Header("Idempotency-Key"));
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""{"action":"allow","senders":["partner.example.test"],"position":2}"""), update.Json), update.Body);
+
+        await client.Routes.InboundRules.UpdateAsync("route_1", "rule_1", new UpdateInboundRuleRequest { Position = 1 });
+        Assert.Equal("""{"position":1}""", handler.Requests[1].Body);
+        await client.Routes.InboundRules.UpdateAsync("route_1", "rule_1", new UpdateInboundRuleRequest());
+        Assert.Equal("{}", handler.Requests[2].Body);
+    }
+
+    [Fact]
+    public async Task DeletesAnInboundRule()
+    {
+        var (client, handler) = Fake.Client((_, _) => Fake.Json(200, new { message = "Inbound rule deleted." }));
+        MessageResponse deleted = await client.Routes.InboundRules.DeleteAsync("route/1", "rule/1");
+        Assert.Equal("Inbound rule deleted.", deleted.Message);
+        var delete = Assert.Single(handler.Requests);
+        Assert.Equal("DELETE", delete.Method);
+        Assert.Equal("https://api.lettermint.co/v1/routes/route%2F1/inbound-rules/rule%2F1", delete.Url.AbsoluteUri);
+        Assert.Equal("Bearer " + Fake.TeamToken, delete.Header("Authorization"));
+        Assert.Null(delete.Body);
+        Assert.Null(delete.Header("Content-Type"));
+    }
+
+    [Fact]
+    public async Task InboundRulesNeedTheTeamToken()
+    {
+        var (client, handler) = Fake.Client(team: false);
+        var error = await Assert.ThrowsAsync<LettermintConfigException>(() => client.Routes.InboundRules.UpdateAsync("route_1", "rule_1", new UpdateInboundRuleRequest { Position = 1 }));
+        Assert.Equal("Routes.InboundRules.UpdateAsync needs TeamToken; set LettermintOptions.TeamToken.", error.Message);
+        Assert.Empty(handler.Requests);
+    }
+
+    [Fact]
+    public async Task ARejectedInboundRuleThrowsValidationAndNotFoundExceptions()
+    {
+        const string duplicate = "partner.example.test is already in another allow rule.";
+        var (invalid, _) = Fake.Client((_, _) => Fake.Json(422, new { message = duplicate, errors = new Dictionary<string, string[]> { ["senders.0"] = [duplicate] } }));
+        var validation = await Assert.ThrowsAsync<ValidationException>(() => invalid.Routes.InboundRules.CreateAsync("route_1", new CreateInboundRuleRequest { Action = InboundRuleAction.Allow, Senders = ["partner.example.test"] }));
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, validation.StatusCode);
+        Assert.Equal([duplicate], validation.Errors!["senders.0"]);
+        await Assert.ThrowsAsync<ValidationException>(() => invalid.Routes.InboundRules.UpdateAsync("route_1", "rule_1", new UpdateInboundRuleRequest { Senders = ["partner.example.test"] }));
+
+        var (missing, _) = Fake.Client((_, _) => Fake.Json(404, new { message = "Not found." }));
+        await Assert.ThrowsAsync<NotFoundException>(() => missing.Routes.InboundRules.DeleteAsync("route_1", "gone"));
+    }
+
     [Fact]
     public async Task ReadsTheMalwareFoundInAnInboundMessage()
     {
@@ -1617,6 +1741,18 @@ public class TeamApiTests
             var dkimError = await Assert.ThrowsAsync<LettermintConfigException>(() => CallDkim(client, dkim, id!));
             Assert.Matches(@"^Domains\.(StartDkimUpgrade|CancelDkimUpgrade|ActivateDkimUpgrade|RotateDkimKey)Async: domainId", dkimError.Message);
         }
+        var listRules = await Assert.ThrowsAsync<LettermintConfigException>(() => client.Routes.InboundRules.ListAsync(id!));
+        Assert.StartsWith("Routes.InboundRules.ListAsync: routeId", listRules.Message);
+        var createRule = await Assert.ThrowsAsync<LettermintConfigException>(() => client.Routes.InboundRules.CreateAsync(id!, new CreateInboundRuleRequest { Action = InboundRuleAction.Reject, Senders = ["s"] }));
+        Assert.StartsWith("Routes.InboundRules.CreateAsync: routeId", createRule.Message);
+        var updateRuleRoute = await Assert.ThrowsAsync<LettermintConfigException>(() => client.Routes.InboundRules.UpdateAsync(id!, "r", new UpdateInboundRuleRequest()));
+        Assert.StartsWith("Routes.InboundRules.UpdateAsync: routeId", updateRuleRoute.Message);
+        var updateRule = await Assert.ThrowsAsync<LettermintConfigException>(() => client.Routes.InboundRules.UpdateAsync("r", id!, new UpdateInboundRuleRequest()));
+        Assert.StartsWith("Routes.InboundRules.UpdateAsync: ruleId", updateRule.Message);
+        var deleteRuleRoute = await Assert.ThrowsAsync<LettermintConfigException>(() => client.Routes.InboundRules.DeleteAsync(id!, "r"));
+        Assert.StartsWith("Routes.InboundRules.DeleteAsync: routeId", deleteRuleRoute.Message);
+        var deleteRule = await Assert.ThrowsAsync<LettermintConfigException>(() => client.Routes.InboundRules.DeleteAsync("r", id!));
+        Assert.StartsWith("Routes.InboundRules.DeleteAsync: ruleId", deleteRule.Message);
         Assert.Empty(handler.Requests);
     }
 }
