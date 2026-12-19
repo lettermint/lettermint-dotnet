@@ -86,6 +86,7 @@ public class TeamApiTests
         ["POST /domains/{domainId}/dkim/upgrade/activate"] = l => l.Domains.ActivateDkimUpgradeAsync(Id("domainId")),
         ["POST /domains/{domainId}/dns-records/verify"] = l => l.Domains.VerifyDnsRecordsAsync(Id("domainId")),
         ["POST /domains/{domainId}/dns-records/{recordId}/verify"] = l => l.Domains.VerifyDnsRecordAsync(Id("domainId"), Id("recordId")),
+        ["POST /domains/{domainId}/reactivate"] = l => l.Domains.ReactivateAsync(Id("domainId")),
         ["POST /messages/{messageId}/cancel"] = l => l.Messages.CancelAsync(Id("messageId")),
         ["POST /messages/{messageId}/process"] = l => l.Messages.ProcessAsync(Id("messageId")),
         ["POST /messages/{messageId}/resend"] = l => l.Messages.ResendAsync(Id("messageId"), new ResendMessageRequest { Recipients = ["jane@example.test"] }),
@@ -128,7 +129,7 @@ public class TeamApiTests
     public void HasAnSdkMethodForEveryOperationInTheGeneratedTable()
     {
         Assert.Equal(Operations.All.Keys.Order(), Calls.Keys.Order());
-        Assert.Equal(90, Operations.All.Count);
+        Assert.Equal(91, Operations.All.Count);
     }
 
     private static HttpResponseMessage ResponseFor(OperationDefinition operation) => operation.ResponseKind switch
@@ -166,13 +167,14 @@ public class TeamApiTests
             Assert.Null(request.Header("x-lettermint-token"));
         }
         Assert.Equal("application/json", request.Header("Accept"));
-        if (operation.RequestType is not null)
+        if (operation.RequestType is not null && (operation.RequestRequired || request.Body is not null))
         {
             Assert.Equal("application/json", request.Header("Content-Type"));
             Assert.NotNull(request.Body);
         }
         else
         {
+            // No request body, or an optional one that the call leaves out (Webhooks.TestAsync).
             Assert.Null(request.Body);
             Assert.Null(request.Header("Content-Type"));
         }
@@ -185,7 +187,7 @@ public class TeamApiTests
         {
             [typeof(LettermintClient)] = ["AnalyticsAsync", "AnalyticsPagesAsync", "BlockedFileTypesAsync", "PingAsync"],
             [typeof(Emails)] = ["Compose", "PingAsync", "SendAsync", "SendBatchAsync"],
-            [typeof(Domains)] = ["ActivateDkimUpgradeAsync", "CancelDkimUpgradeAsync", "CreateAsync", "DeleteAsync", "IterateAsync", "ListAsync", "RetrieveAsync", "RotateDkimKeyAsync", "StartDkimUpgradeAsync", "UpdateProjectsAsync", "VerifyDnsRecordAsync", "VerifyDnsRecordsAsync"],
+            [typeof(Domains)] = ["ActivateDkimUpgradeAsync", "CancelDkimUpgradeAsync", "CreateAsync", "DeleteAsync", "IterateAsync", "ListAsync", "ReactivateAsync", "RetrieveAsync", "RotateDkimKeyAsync", "StartDkimUpgradeAsync", "UpdateProjectsAsync", "VerifyDnsRecordAsync", "VerifyDnsRecordsAsync"],
             [typeof(Messages)] = ["CancelAsync", "EventsAsync", "HtmlAsync", "IterateAsync", "IterateEventsAsync", "ListAsync", "ProcessAsync", "RescheduleAsync", "ResendAsync", "RetrieveAsync", "SourceAsync", "TextAsync"],
             [typeof(Projects)] = ["CreateAsync", "DeleteAsync", "IterateAsync", "ListAsync", "RetrieveAsync", "RotateTokenAsync", "UpdateAsync"],
             [typeof(ProjectApiTokens)] = ["CreateAsync", "DeleteAsync", "IterateAsync", "ListAsync"],
@@ -862,6 +864,116 @@ public class TeamApiTests
 
         var (missing, _) = Fake.Client((_, _) => Fake.Json(404, new { error = new { code = "RESOURCE_NOT_FOUND", message = "Not found." } }));
         await Assert.ThrowsAsync<NotFoundException>(() => CallDkim(missing, name, "gone"));
+    }
+
+    [Fact]
+    public async Task ReactivatesADomain()
+    {
+        var (client, handler) = Fake.Client((_, _) => Fake.Json(200, new JsonObject
+        {
+            ["data"] = new JsonObject
+            {
+                ["id"] = "domain_1",
+                ["domain"] = "example.test",
+                ["dkim_mode"] = "managed_cname",
+                ["dkim_selector_prefix"] = "acme",
+                ["deactivated_at"] = null,
+                ["dns_records"] = new JsonArray(
+                    new JsonObject { ["id"] = "record_1", ["type"] = "CNAME", ["hostname"] = "acme1._domainkey.example.test" },
+                    new JsonObject { ["id"] = "record_2", ["type"] = "CNAME", ["hostname"] = "acme2._domainkey.example.test" }),
+            },
+            ["message"] = "Domain reactivated.",
+        }));
+        DomainMutationResponse result = await client.Domains.ReactivateAsync("domain/1");
+        Assert.Equal("Domain reactivated.", result.Message);
+        Assert.Equal("domain_1", result.Data.Id);
+        Assert.Equal(DkimMode.ManagedCname, result.Data.DkimMode);
+        Assert.Null(result.Data.DeactivatedAt);
+        Assert.Equal("acme", result.Data.DkimSelectorPrefix);
+        Assert.Equal(["acme1._domainkey.example.test", "acme2._domainkey.example.test"], result.Data.DnsRecords!.Select(record => record.Hostname));
+        var request = Assert.Single(handler.Requests);
+        Assert.Equal("POST", request.Method);
+        Assert.Equal("https://api.lettermint.co/v1/domains/domain%2F1/reactivate", request.Url.AbsoluteUri);
+        Assert.Equal("Bearer " + Fake.TeamToken, request.Header("Authorization"));
+        Assert.Null(request.Header("x-lettermint-token"));
+        Assert.Null(request.Header("Idempotency-Key"));
+        Assert.Null(request.Body);
+        Assert.Null(request.Header("Content-Type"));
+    }
+
+    [Fact]
+    public async Task DomainReactivationNeedsTheTeamToken()
+    {
+        var (client, handler) = Fake.Client(team: false);
+        var error = await Assert.ThrowsAsync<LettermintConfigException>(() => client.Domains.ReactivateAsync("domain_1"));
+        Assert.Equal("Domains.ReactivateAsync needs TeamToken; set LettermintOptions.TeamToken.", error.Message);
+        Assert.Empty(handler.Requests);
+    }
+
+    [Fact]
+    public async Task ARejectedDomainReactivationThrows()
+    {
+        var (client, _) = Fake.Client((_, _) => Fake.Json(422, new { error = new { code = "DOMAIN_REACTIVATION_UNAVAILABLE", message = "This domain cannot be reactivated." } }));
+        var error = await Assert.ThrowsAsync<ValidationException>(() => client.Domains.ReactivateAsync("domain_1"));
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, error.StatusCode);
+        Assert.Equal("DOMAIN_REACTIVATION_UNAVAILABLE", error.Code);
+        Assert.Equal("This domain cannot be reactivated.", error.Message);
+
+        var (missing, _) = Fake.Client((_, _) => Fake.Json(404, new { error = new { code = "RESOURCE_NOT_FOUND", message = "Not found." } }));
+        await Assert.ThrowsAsync<NotFoundException>(() => missing.Domains.ReactivateAsync("gone"));
+    }
+
+    [Fact]
+    public async Task VerifyingTheDnsRecordsOfAnInactiveDomainThrowsAConflictException()
+    {
+        var (client, _) = Fake.Client((_, _) => Fake.Json(409, new { error = new { code = "DOMAIN_INACTIVE", message = "Reactivate the domain first." } }));
+        var all = await Assert.ThrowsAsync<ConflictException>(() => client.Domains.VerifyDnsRecordsAsync("domain_1"));
+        Assert.Equal("DOMAIN_INACTIVE", all.Code);
+        var one = await Assert.ThrowsAsync<ConflictException>(() => client.Domains.VerifyDnsRecordAsync("domain_1", "record_1"));
+        Assert.Equal("DOMAIN_INACTIVE", one.Code);
+    }
+
+    [Fact]
+    public async Task ReadsWhenADomainBecameInactive()
+    {
+        var (client, _) = Fake.Client((request, _) => request.Url.AbsolutePath.EndsWith("/domains", StringComparison.Ordinal)
+            ? Fake.Json(200, new JsonObject
+            {
+                ["data"] = new JsonArray(
+                    new JsonObject { ["id"] = "domain_1", ["domain"] = "old.example.test", ["status"] = "pending_verification", ["deactivated_at"] = "2026-12-01T00:00:00Z" },
+                    new JsonObject { ["id"] = "domain_2", ["domain"] = "new.example.test", ["status"] = "verified" }),
+                ["next_cursor"] = null,
+            })
+            : Fake.Json(200, new JsonObject { ["id"] = "domain_1", ["domain"] = "old.example.test", ["deactivated_at"] = "2026-12-01T00:00:00Z", ["dkim_selector_prefix"] = "lm" }));
+        var page = await client.Domains.ListAsync();
+        Assert.Equal("2026-12-01T00:00:00Z", page.Data[0].DeactivatedAt);
+        Assert.Null(page.Data[1].DeactivatedAt);
+        var domain = await client.Domains.RetrieveAsync("domain_1");
+        Assert.Equal("2026-12-01T00:00:00Z", domain.DeactivatedAt);
+        Assert.Equal("lm", domain.DkimSelectorPrefix);
+    }
+
+    [Fact]
+    public async Task SendsTheDkimSelectorPrefixOfANewDomain()
+    {
+        var (client, handler) = Fake.Client((_, _) => Fake.Json(201, new { id = "domain_1", domain = "example.test", dkim_selector_prefix = "acme" }));
+        var created = await client.Domains.CreateAsync(new StoreDomainData { Domain = "example.test", DkimSelectorPrefix = "acme" });
+        Assert.Equal("acme", created.DkimSelectorPrefix);
+        await client.Domains.CreateAsync(new StoreDomainData { Domain = "example.test" });
+        Assert.Equal("""{"domain":"example.test","dkim_selector_prefix":"acme"}""", handler.Requests[0].Body);
+        Assert.Equal("""{"domain":"example.test"}""", handler.Requests[1].Body);
+    }
+
+    [Fact]
+    public async Task SendsTheExceptScopesOfAWebhook()
+    {
+        var (client, handler) = Fake.Client((_, _) => Fake.Json(200, new { }));
+        await client.Webhooks.CreateAsync(new StoreWebhookData { Name = "Hook", Url = "https://example.test/hook", Events = [WebhookEvent.MessageSent], Scope = WebhookScope.ExceptProjects, ProjectIds = ["project_1"] });
+        await client.Webhooks.UpdateAsync("webhook_1", new UpdateWebhookData { Scope = WebhookScope.ExceptRoutes, RouteIds = ["route_1"] });
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""{"name":"Hook","url":"https://example.test/hook","events":["message.sent"],"scope":"except_projects","project_ids":["project_1"]}"""), handler.Requests[0].Json), handler.Requests[0].Body);
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""{"scope":"except_routes","route_ids":["route_1"]}"""), handler.Requests[1].Json), handler.Requests[1].Body);
+        Assert.True(WebhookScope.ExceptProjects.IsKnown);
+        Assert.True(WebhookDeliveryStatus.ConnectionError.IsKnown);
     }
 
     private static JsonObject TrackingDomainJson(string? domain, bool verified) => new()
@@ -1741,6 +1853,8 @@ public class TeamApiTests
             var dkimError = await Assert.ThrowsAsync<LettermintConfigException>(() => CallDkim(client, dkim, id!));
             Assert.Matches(@"^Domains\.(StartDkimUpgrade|CancelDkimUpgrade|ActivateDkimUpgrade|RotateDkimKey)Async: domainId", dkimError.Message);
         }
+        var reactivate = await Assert.ThrowsAsync<LettermintConfigException>(() => client.Domains.ReactivateAsync(id!));
+        Assert.StartsWith("Domains.ReactivateAsync: domainId", reactivate.Message);
         var listRules = await Assert.ThrowsAsync<LettermintConfigException>(() => client.Routes.InboundRules.ListAsync(id!));
         Assert.StartsWith("Routes.InboundRules.ListAsync: routeId", listRules.Message);
         var createRule = await Assert.ThrowsAsync<LettermintConfigException>(() => client.Routes.InboundRules.CreateAsync(id!, new CreateInboundRuleRequest { Action = InboundRuleAction.Reject, Senders = ["s"] }));
