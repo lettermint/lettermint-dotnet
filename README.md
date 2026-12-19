@@ -274,7 +274,7 @@ var html = await lettermint.Messages.HtmlAsync("message-id");
 
 | Property | Methods |
 | --- | --- |
-| `Domains` | `ListAsync`, `IterateAsync`, `CreateAsync`, `RetrieveAsync`, `DeleteAsync`, `VerifyDnsRecordsAsync`, `VerifyDnsRecordAsync`, `UpdateProjectsAsync`, `StartDkimUpgradeAsync`, `CancelDkimUpgradeAsync`, `ActivateDkimUpgradeAsync`, `RotateDkimKeyAsync` |
+| `Domains` | `ListAsync`, `IterateAsync`, `CreateAsync`, `RetrieveAsync`, `DeleteAsync`, `VerifyDnsRecordsAsync`, `VerifyDnsRecordAsync`, `UpdateProjectsAsync`, `StartDkimUpgradeAsync`, `CancelDkimUpgradeAsync`, `ActivateDkimUpgradeAsync`, `RotateDkimKeyAsync`, `ReactivateAsync` |
 | `Messages` | `ListAsync`, `IterateAsync`, `RetrieveAsync`, `EventsAsync`, `IterateEventsAsync`, `SourceAsync`, `HtmlAsync`, `TextAsync`, `RescheduleAsync`, `CancelAsync`, `ResendAsync`, `ProcessAsync` |
 | `Projects` | `ListAsync`, `IterateAsync`, `CreateAsync`, `RetrieveAsync`, `UpdateAsync`, `DeleteAsync`, `RotateTokenAsync` |
 | `Projects.ApiTokens` | `ListAsync(projectId)`, `IterateAsync(projectId)`, `CreateAsync(projectId, …)`, `DeleteAsync(projectId, tokenId)` |
@@ -308,6 +308,23 @@ if (domain.DkimTransition?.State == DkimTransitionPhase.ReadyToActivate)
 }
 
 await lettermint.Domains.RotateDkimKeyAsync("other-domain-id");
+```
+
+`StoreDomainData.DkimSelectorPrefix` sets the prefix of the two managed DKIM selectors: `acme` gives the records `acme1._domainkey` and `acme2._domainkey`. Use 1 to 20 lowercase letters, digits or hyphens, starting with a letter; without it, Lettermint picks a random prefix. It cannot be changed after the domain is created.
+
+A domain that is not verified for 30 days becomes inactive: Lettermint removes its DKIM records, and the domain cannot send. `DeactivatedAt` on `DomainData` and `DomainListData` says when, and verifying its DNS records throws `ConflictException` (409, `DOMAIN_INACTIVE`). `Domains.ReactivateAsync(domainId)` reactivates it, and verification starts again with a new 30 days. A domain with managed DKIM gets two new DKIM CNAME records, which the response lists: update them in your DNS, because the old targets no longer exist. A domain with a DKIM TXT record keeps its record. For an active domain nothing changes:
+
+```csharp
+var domain = await lettermint.Domains.CreateAsync(new StoreDomainData { Domain = "acme.com", DkimSelectorPrefix = "acme" });
+
+if ((await lettermint.Domains.RetrieveAsync(domain.Id)).DeactivatedAt is not null)
+{
+    var reactivated = await lettermint.Domains.ReactivateAsync(domain.Id);
+    foreach (var record in reactivated.Data.DnsRecords ?? Array.Empty<DomainDnsRecordData>())
+    {
+        Console.WriteLine($"{record.Type} {record.Hostname} {record.Content}");
+    }
+}
 ```
 
 `Routes.CreateAsync` and `UpdateAsync` take the inbound settings of an inbound route, at the top level or in `InboundSettings`. `InboundQuarantineMalware` (on by default) holds messages that contain malware in quarantine; when it is off, they are processed like other messages, and the `message.inbound` webhook still names the malware. `InboundUnmatchedAction` decides what happens to messages that no inbound rule matches: `SpamFilter` (the default) lets the spam threshold decide, `Quarantine` holds them in quarantine, and `Reject` refuses them during the SMTP transaction with a 550 reply. `Malware` on a message lists the malware found in it, and the `Stats` totals include `ComplaintRate`, the spam complaints per delivered email as a fraction:
@@ -348,6 +365,8 @@ foreach (var existing in (await lettermint.Routes.InboundRules.ListAsync("route-
 
 await lettermint.Routes.InboundRules.DeleteAsync("route-id", rule.Data.Id);
 ```
+
+A webhook's `Scope` can also be `WebhookScope.ExceptProjects` or `WebhookScope.ExceptRoutes`: the webhook covers every project or route except the IDs in `ProjectIds` or `RouteIds`, including projects and routes added later.
 
 `Webhooks.Deliveries.RetryAsync(webhookId, deliveryId)` sends a delivery's original payload to the webhook again now. The retry counts as a delivery attempt; if it fails with a retryable error, automatic retries continue.
 
