@@ -368,6 +368,16 @@ await lettermint.Routes.InboundRules.DeleteAsync("route-id", rule.Data.Id);
 
 A webhook's `Scope` can also be `WebhookScope.ExceptProjects` or `WebhookScope.ExceptRoutes`: the webhook covers every project or route except the IDs in `ProjectIds` or `RouteIds`, including projects and routes added later.
 
+`Webhooks.TestAsync(webhookId)` sends a `webhook.test` delivery. To see what a real event looks like, pass a `TestWebhookData`: `Event` sends a sample of one of the webhook's events, and `Email` chooses the address in it (the recipient of an outbound message event, the sender of an inbound event, or the suppressed address of a suppression event). A sample has the shape of the real event, `"test": true`, and IDs that do not exist:
+
+```csharp
+await lettermint.Webhooks.TestAsync("webhook-id", new TestWebhookData
+{
+    Event = WebhookEvent.MessageDelivered,
+    Email = "jane@example.com",
+});
+```
+
 `Webhooks.Deliveries.RetryAsync(webhookId, deliveryId)` sends a delivery's original payload to the webhook again now. The retry counts as a delivery attempt; if it fails with a retryable error, automatic retries continue.
 
 `Projects.ApiTokens.CreateAsync(projectId, …)` creates a project API token. The token is only returned once: use it to send through the API, or as the SMTP password when SMTP is enabled for the project (`Smtp` then holds the host, ports and username). `ListAsync` and `IterateAsync` return the tokens without their values, and `DeleteAsync` makes a token stop working immediately:

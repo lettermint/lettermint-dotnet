@@ -69,9 +69,33 @@ public sealed class Webhooks : ApiResource
     public Task<MessageResponse> DeleteAsync(string webhookId, RequestOptions? options = null, CancellationToken cancellationToken = default)
         => Transport.CallAsync(Operations.DeleteWebhook, "Webhooks.DeleteAsync", [webhookId], default, default, options, cancellationToken);
 
-    /// <summary>Sends a <c>webhook.test</c> delivery.</summary>
+    /// <summary>Sends a <c>webhook.test</c> delivery. It sends no request body.</summary>
     public Task<TestWebhookResponse> TestAsync(string webhookId, RequestOptions? options = null, CancellationToken cancellationToken = default)
         => Transport.CallAsync(Operations.TestWebhook, "Webhooks.TestAsync", [webhookId], default, default, options, cancellationToken);
+
+    /// <summary>
+    /// Sends a test delivery. <c>Event</c> chooses the event to send a sample of: <c>webhook.test</c> (the default) or
+    /// one of the webhook's events; <c>Email</c> chooses the address in the sample. A sample has the shape of the real
+    /// event, sample values, IDs that do not exist, and <c>"test": true</c>. <c>null</c> sends no
+    /// body, like <see cref="TestAsync(string, RequestOptions?, CancellationToken)"/>.
+    /// </summary>
+    /// <remarks>This overload keeps <c>TestAsync(webhookId, null)</c> unambiguous.</remarks>
+    public Task<TestWebhookResponse> TestAsync(string webhookId, TestWebhookData? body)
+        => TestAsync(webhookId, body, null, default);
+
+    /// <summary>
+    /// Sends a test delivery. <c>Event</c> chooses the event to send a sample of: <c>webhook.test</c> (the default) or
+    /// one of the webhook's events; <c>Email</c> chooses the address in the sample: the recipient of an outbound
+    /// message event, the sender of an inbound event, or the suppressed address of a suppression event. A sample has
+    /// the shape of the real event, sample values, IDs that do not exist, and <c>"test": true</c>.
+    /// <c>null</c> sends no body. An invalid body throws <see cref="ValidationException"/> (422) with field errors.
+    /// </summary>
+    /// <param name="webhookId">The webhook to send the test delivery to.</param>
+    /// <param name="body">The event and address of the sample; <c>null</c> sends no body.</param>
+    /// <param name="options">The timeout of this call.</param>
+    /// <param name="cancellationToken">Cancels the request.</param>
+    public Task<TestWebhookResponse> TestAsync(string webhookId, TestWebhookData? body, RequestOptions? options = null, CancellationToken cancellationToken = default)
+        => Transport.CallAsync(Operations.TestWebhook, "Webhooks.TestAsync", [webhookId], default, body, options, cancellationToken);
 
     /// <summary>Replaces the signing secret. The response holds the new secret once.</summary>
     public Task<WebhookSecretResponse> RegenerateSecretAsync(string webhookId, RequestOptions? options = null, CancellationToken cancellationToken = default)
