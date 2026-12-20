@@ -327,6 +327,72 @@ public class TeamApiTests
     }
 
     [Fact]
+    public async Task TestsAWebhookWithoutABody()
+    {
+        var (client, handler) = Fake.Client((_, _) => Fake.Json(200, new { message = "Test webhook queued.", delivery_id = "delivery_1" }));
+        TestWebhookResponse result = await client.Webhooks.TestAsync("webhook/1");
+        Assert.Equal("Test webhook queued.", result.Message);
+        Assert.Equal("delivery_1", result.DeliveryId);
+        await client.Webhooks.TestAsync("webhook/1", null);
+        await client.Webhooks.TestAsync("webhook/1", default);
+        await client.Webhooks.TestAsync("webhook/1", null, CancellationToken.None);
+        await client.Webhooks.TestAsync("webhook/1", options: new RequestOptions { Timeout = TimeSpan.FromSeconds(5) });
+        await client.Webhooks.TestAsync("webhook/1", (TestWebhookData?)null, null, CancellationToken.None);
+        Assert.Equal(6, handler.Requests.Count);
+        foreach (var request in handler.Requests)
+        {
+            Assert.Equal("POST", request.Method);
+            Assert.Equal("https://api.lettermint.co/v1/webhooks/webhook%2F1/test", request.Url.AbsoluteUri);
+            Assert.Equal("Bearer " + Fake.TeamToken, request.Header("Authorization"));
+            Assert.Null(request.Header("x-lettermint-token"));
+            Assert.Null(request.Header("Idempotency-Key"));
+            Assert.Null(request.Header("Content-Type"));
+            Assert.Null(request.Body);
+        }
+    }
+
+    [Fact]
+    public async Task SendsASampleEventToAWebhook()
+    {
+        var (client, handler) = Fake.Client((_, _) => Fake.Json(200, new { message = "Test webhook queued.", delivery_id = "delivery_1" }));
+        TestWebhookResponse result = await client.Webhooks.TestAsync("webhook/1", new TestWebhookData { Event = WebhookEvent.MessageDelivered, Email = "jane@example.test" });
+        Assert.Equal("delivery_1", result.DeliveryId);
+        await client.Webhooks.TestAsync("webhook_1", new TestWebhookData { Event = WebhookEvent.SuppressionAdded }, new RequestOptions { Timeout = TimeSpan.FromSeconds(5) }, CancellationToken.None);
+        await client.Webhooks.TestAsync("webhook_1", new TestWebhookData { Email = null }, cancellationToken: CancellationToken.None);
+        await client.Webhooks.TestAsync("webhook_1", new TestWebhookData());
+
+        var request = handler.Requests[0];
+        Assert.Equal("POST", request.Method);
+        Assert.Equal("https://api.lettermint.co/v1/webhooks/webhook%2F1/test", request.Url.AbsoluteUri);
+        Assert.Equal("Bearer " + Fake.TeamToken, request.Header("Authorization"));
+        Assert.Null(request.Header("x-lettermint-token"));
+        Assert.Null(request.Header("Idempotency-Key"));
+        Assert.Equal("application/json", request.Header("Content-Type"));
+        Assert.Equal("""{"event":"message.delivered","email":"jane@example.test"}""", request.Body);
+        Assert.Equal("""{"event":"suppression.added"}""", handler.Requests[1].Body);
+        Assert.Equal("""{"email":null}""", handler.Requests[2].Body);
+        Assert.Equal("{}", handler.Requests[3].Body);
+        Assert.All(handler.Requests, sent => Assert.Equal("application/json", sent.Header("Content-Type")));
+    }
+
+    [Fact]
+    public async Task ARejectedWebhookTestThrowsAValidationException()
+    {
+        var (client, _) = Fake.Client((_, _) => Fake.Json(422, new { message = "The selected event is invalid.", errors = new Dictionary<string, string[]> { ["event"] = ["The selected event is invalid."] } }));
+        var error = await Assert.ThrowsAsync<ValidationException>(() => client.Webhooks.TestAsync("w", new TestWebhookData { Event = WebhookEvent.MessageOpened }));
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, error.StatusCode);
+        Assert.Equal(["The selected event is invalid."], error.Errors!["event"]);
+
+        var (missing, _) = Fake.Client((_, _) => Fake.Json(404, new { error = new { code = "RESOURCE_NOT_FOUND", message = "Not found." } }));
+        await Assert.ThrowsAsync<NotFoundException>(() => missing.Webhooks.TestAsync("gone", new TestWebhookData { Event = WebhookEvent.WebhookTest }));
+
+        var (sendingOnly, handler) = Fake.Client(team: false);
+        var config = await Assert.ThrowsAsync<LettermintConfigException>(() => sendingOnly.Webhooks.TestAsync("w", new TestWebhookData()));
+        Assert.Equal("Webhooks.TestAsync needs TeamToken; set LettermintOptions.TeamToken.", config.Message);
+        Assert.Empty(handler.Requests);
+    }
+
+    [Fact]
     public async Task RetryingAWebhookDeliveryNeedsTheTeamToken()
     {
         var (client, handler) = Fake.Client(team: false);
@@ -1855,6 +1921,10 @@ public class TeamApiTests
         }
         var reactivate = await Assert.ThrowsAsync<LettermintConfigException>(() => client.Domains.ReactivateAsync(id!));
         Assert.StartsWith("Domains.ReactivateAsync: domainId", reactivate.Message);
+        var testWebhook = await Assert.ThrowsAsync<LettermintConfigException>(() => client.Webhooks.TestAsync(id!, new TestWebhookData { Event = WebhookEvent.WebhookTest }));
+        Assert.StartsWith("Webhooks.TestAsync: webhookId", testWebhook.Message);
+        var testWebhookWithOptions = await Assert.ThrowsAsync<LettermintConfigException>(() => client.Webhooks.TestAsync(id!, new TestWebhookData(), new RequestOptions()));
+        Assert.StartsWith("Webhooks.TestAsync: webhookId", testWebhookWithOptions.Message);
         var listRules = await Assert.ThrowsAsync<LettermintConfigException>(() => client.Routes.InboundRules.ListAsync(id!));
         Assert.StartsWith("Routes.InboundRules.ListAsync: routeId", listRules.Message);
         var createRule = await Assert.ThrowsAsync<LettermintConfigException>(() => client.Routes.InboundRules.CreateAsync(id!, new CreateInboundRuleRequest { Action = InboundRuleAction.Reject, Senders = ["s"] }));
