@@ -80,4 +80,16 @@ public sealed class Domains : ApiResource
     /// </summary>
     public Task<DomainMutationResponse> RotateDkimKeyAsync(string domainId, RequestOptions? options = null, CancellationToken cancellationToken = default)
         => Transport.CallAsync(Operations.RotateDomainDkimKey, "Domains.RotateDkimKeyAsync", [domainId], default, default, options, cancellationToken);
+
+    /// <summary>
+    /// Reactivates an inactive domain. A domain becomes inactive when it is not verified for 30 days
+    /// (<c>DeactivatedAt</c> is set): Lettermint removes its DKIM records, and the domain cannot send. Reactivation
+    /// creates two new DKIM CNAME records for a domain with managed DKIM, which the response lists; update them in
+    /// your DNS, because the old targets no longer exist. A domain with a DKIM TXT record keeps its record. The domain
+    /// then starts verification again, with a new 30 days. For an active domain nothing changes. The API answers 422
+    /// (<see cref="ValidationException"/>, <c>DOMAIN_REACTIVATION_UNAVAILABLE</c>) when the domain cannot be
+    /// reactivated.
+    /// </summary>
+    public Task<DomainMutationResponse> ReactivateAsync(string domainId, RequestOptions? options = null, CancellationToken cancellationToken = default)
+        => Transport.CallAsync(Operations.ReactivateDomain, "Domains.ReactivateAsync", [domainId], default, default, options, cancellationToken);
 }

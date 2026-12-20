@@ -1,5 +1,7 @@
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
+using Lettermint.Internal;
 using Lettermint.Models;
 
 namespace Lettermint.Tests;
@@ -337,9 +339,30 @@ public class EmailTests
             : Fake.Json(500, new { error = new { code = "INTERNAL_ERROR", message = "Server Error", details = new { accepted = new[] { new { index = 0, message_id = "msg_1" } } } } }));
         var conflict = await Assert.ThrowsAsync<ConflictException>(() => client.Emails.SendBatchAsync([Item("A", "a")]));
         Assert.Equal("IDEMPOTENCY_CONFLICT", conflict.Code);
+        Assert.Null(conflict.Details);
         var partial = await Assert.ThrowsAsync<ServerException>(() => client.Emails.SendBatchAsync([Item("A", "a"), Item("B", "b")]));
         var accepted = Assert.Single(partial.Details!.Value.GetProperty("accepted").EnumerateArray());
         Assert.Equal("msg_1", accepted.GetProperty("message_id").GetString());
+    }
+
+    [Fact]
+    public async Task ExposesTheDetailsOfAnIdempotencyConflict()
+    {
+        var (client, _) = Fake.Client((_, _) => Fake.Json(409, new
+        {
+            error = new { code = "IDEMPOTENCY_CONFLICT", message = "A request with this key is still being processed.", details = new { reason = "concurrent_idempotent_requests", outcome_unknown = false } },
+            message = "A request with this key is still being processed.",
+        }));
+        var conflict = await Assert.ThrowsAsync<ConflictException>(() => client.Emails.SendAsync(Fake.Message(), new IdempotentRequestOptions { IdempotencyKey = "order-1" }));
+        Assert.Equal("IDEMPOTENCY_CONFLICT", conflict.Code);
+        Assert.Equal("A request with this key is still being processed.", conflict.Message);
+        var details = conflict.Details!.Value.Deserialize<IdempotencyConflictDetails>(LettermintJson.Options)!;
+        Assert.Equal(IdempotencyConflictReason.ConcurrentIdempotentRequests, details.Reason);
+        Assert.False(details.OutcomeUnknown);
+
+        var body = conflict.Body!.Value.Deserialize<IdempotencyError>(LettermintJson.Options)!;
+        Assert.Equal("IDEMPOTENCY_CONFLICT", body.Error.Code);
+        Assert.Equal(IdempotencyConflictReason.ConcurrentIdempotentRequests, body.Error.Details!.Reason);
     }
 
     [Fact]
